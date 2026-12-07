@@ -1,7 +1,8 @@
 // Renders the fish of the day for the e-ink frame.
 //
 //   node render/render.mjs [--random | --name "Fish name"] [--date YYYY-MM-DD]
-//                          [--width 1|2] [--out docs]
+//                          [--width 1|2] [--style natural|classic]
+//                          [--holiday auto|none|<theme>] [--out docs]
 //
 // By default the fish is chosen by the date (UTC today), so re-running on
 // the same day gives the same files. Writes:
@@ -15,8 +16,9 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } f
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { drawFish } from './fishdraw-loader.mjs';
-import { fitToPanel, rasterize, toPBM, toSVG, WIDTH, HEIGHT } from './raster.mjs';
+import { drawFish, fishParams, STYLES } from './fishdraw-loader.mjs';
+import { decorations, holidayFor, poseFish, themedName, THEMES } from './holidays.mjs';
+import { renderFish, toPBM, toSVG, WIDTH, HEIGHT } from './raster.mjs';
 
 const { values: args } = parseArgs({
   options: {
@@ -24,20 +26,38 @@ const { values: args } = parseArgs({
     name: { type: 'string' },
     date: { type: 'string', default: new Date().toISOString().slice(0, 10) },
     width: { type: 'string', default: '2' },
+    style: { type: 'string', default: 'natural' },
+    holiday: { type: 'string', default: 'auto' },
     out: { type: 'string', default: 'docs' },
   },
 });
 if (!/^\d{4}-\d{2}-\d{2}$/.test(args.date)) throw new Error(`--date must be YYYY-MM-DD, got ${args.date}`);
 if (!['1', '2'].includes(args.width)) throw new Error(`--width must be 1 or 2, got ${args.width}`);
+if (!STYLES.includes(args.style)) throw new Error(`--style must be one of ${STYLES.join(', ')}, got ${args.style}`);
 const lineWidth = Number(args.width);
 
 const t0 = Date.now();
-const { name, polylines } = args.name
-  ? drawFish({ name: args.name })
-  : drawFish(args.random ? {} : { seed: args.date });
-const fitted = fitToPanel(polylines);
-const bitmap = rasterize(fitted, lineWidth);
-const svg = toSVG(fitted, lineWidth, `${name}.`);
+// On holidays the fish gets a themed genus and decorations. A name given
+// with --name is kept as typed; a drawn name gets the theme's genus (and,
+// since the name picks the drawing, draws the fish that name gives).
+const holiday = args.holiday === 'auto' ? holidayFor(args.date) : args.holiday === 'none' ? null : args.holiday;
+if (holiday && !THEMES[holiday]) throw new Error(`--holiday must be auto, none or one of ${Object.keys(THEMES).join(', ')}`);
+let fishName = args.name;
+if (!fishName && holiday) {
+  fishName = themedName(holiday, fishParams(args.random ? {} : { seed: args.date }).name);
+}
+const fish = drawFish({
+  style: args.style,
+  ...(fishName ? { name: fishName } : args.random ? {} : { seed: args.date }),
+});
+if (holiday) poseFish(holiday, fish);
+const { name, species, polylines } = fish;
+const bitmap = renderFish(fish, {
+  lineWidth,
+  outline: args.style === 'classic' ? 0 : undefined,
+  ...(holiday ? decorations(holiday, args.date) : {}),
+});
+const svg = toSVG(bitmap, `${name}.`);
 
 const archiveDir = join(args.out, 'archive');
 mkdirSync(archiveDir, { recursive: true });
@@ -47,7 +67,7 @@ writeFileSync(join(archiveDir, `${args.date}.svg`), svg);
 writeFileSync(join(args.out, 'index.html'), gallery(archiveDir));
 writeFileSync(fileURLToPath(new URL('preview.pbm', import.meta.url)), toPBM(bitmap));
 
-console.log(`${args.date}: ${name} (${polylines.length} polylines, ${lineWidth} px, ` +
+console.log(`${args.date}: ${name} (${species}${holiday ? `, ${THEMES[holiday].title}` : ''}, ${polylines.length} polylines, ${lineWidth} px, ` +
   `${bitmap.length} bytes, ${Date.now() - t0} ms)`);
 
 // Hand the name to later workflow steps (used in the commit message).

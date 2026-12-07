@@ -3,10 +3,11 @@
 An e-ink wall picture that shows a new procedurally generated fish each
 morning. The fish come from LingDong-'s
 [fishdraw](https://github.com/LingDong-/fishdraw) (MIT, vendored unmodified
-in `render/vendor/fishdraw/`).
+in `render/vendor/fishdraw/`), with their parameters picked from realistic
+body plans and drawn field-guide style: a bold outline, fine detail inside.
 
 ```
-GitHub Actions, 08:00 UTC ──▶ render/render.mjs ──▶ commit docs/latest.bin, SVGs, gallery
+GitHub Actions, 02:17 UTC ──▶ render/render.mjs ──▶ commit docs/latest.bin, SVGs, gallery
                                                               │
 frame wakes 06:00 local ──HTTPS GET raw.githubusercontent.com─┘──▶ full refresh ──▶ deep sleep
 ```
@@ -17,10 +18,12 @@ frame wakes 06:00 local ──HTTPS GET raw.githubusercontent.com─┘──▶
 | --- | --- |
 | `render/render.mjs` | Draws a fish and writes everything under `docs/` |
 | `render/fishdraw-loader.mjs` | Loads `fishdraw.js` as a library (see below) |
-| `render/raster.mjs` | Fits polylines to 800x480 (32 px margin), rasterizes, SVG/PBM output |
+| `render/species.mjs` | Body plans (perch, trout, tuna, ...) that pick fishdraw's parameters |
+| `render/holidays.mjs` | Holiday themes: names, hats and decorations, and your own dates |
+| `render/raster.mjs` | Fits polylines to 800x480 (32 px margin), rasterizes with a bold outline, SVG/PBM output |
 | `render/test.mjs` | Local checks |
 | `render/vendor/fishdraw/` | `fishdraw.js` and its `LICENSE`, unmodified from upstream `a514372` |
-| `.github/workflows/render.yml` | Daily run at 08:00 UTC, plus manual runs |
+| `.github/workflows/render.yml` | Daily run at 02:17 UTC, plus manual runs |
 | `docs/` | Published output, served by raw.githubusercontent.com and GitHub Pages |
 
 No npm dependencies. Requires Node.js 24 (the workflow uses the same).
@@ -30,7 +33,7 @@ No npm dependencies. Requires Node.js 24 (the workflow uses the same).
 | File | Contents |
 | --- | --- |
 | `docs/latest.bin` | 800x480, 1bpp, row-major, MSB first, 1 = black: 48,000 bytes. What the frame downloads |
-| `docs/latest.svg` | The same fish as vector |
+| `docs/latest.svg` | The same bitmap, as a PNG inside an SVG |
 | `docs/archive/YYYY-MM-DD.svg` | One per day (UTC date). The fish name is in its `<title>` |
 | `docs/index.html` | Gallery of the archive, newest first, for GitHub Pages |
 | `render/preview.pbm` | The bitmap as an image, for local checks (gitignored) |
@@ -44,8 +47,11 @@ node render/render.mjs
 
 `test.mjs` checks four things, writing only to a temp directory:
 
-- the loader's output matches fishdraw's own CLI
+- the classic style matches fishdraw's own CLI
+- a name always gives the same natural-style fish, and all eight body plans occur
 - date seeding is stable
+- holiday dates (including Easter and Thanksgiving) are right, and every
+  theme stays inside the margin and renders the same way twice
 - the bitmap is exactly 48,000 bytes and stays inside the margin
 - re-running for the same date changes nothing
 
@@ -57,13 +63,55 @@ node render/render.mjs
 | `--random` | A new random fish |
 | `--name "Biggus fishus"` | The fish with that name (a fish's name determines its drawing) |
 | `--date 2026-10-04` | Seed with, and file under, a different date |
-| `--width 1` | 1 px pen instead of the default 2 px |
+| `--width 1` | 1 px pen (3 px outline) instead of the default 2 px (4 px outline) |
+| `--style classic` | fishdraw's own parameters and a uniform pen, as before body plans |
+| `--holiday christmas` | Draw with a holiday theme regardless of date (`none` turns holidays off; default `auto`) |
 | `--out dir` | Write somewhere other than `docs/` |
+
+### Holidays
+
+On special days the fish dresses up. The fish's genus is swapped for a
+themed one, it may wear a hat, and themed things float around it:
+
+| Date | Theme |
+| --- | --- |
+| Jan 1 | *Kalendichthys*: party hat, fireworks, confetti |
+| Feb 6, May 20, Jul 15 | *Genethlichthys*: birthday party hat, balloons, confetti |
+| Feb 14 | *Amorichthys*: hearts |
+| Feb 29 | *Saltichthys*: the fish leaps out of the water |
+| Mar 17 | *Hibernichthys*: buckled top hat, shamrocks |
+| March equinox | *Vernichthys*: sun and moon in balance, flowers |
+| Apr 1 | *Credulichthys*: a baited hook dangling in front of its mouth |
+| Easter Sunday | *Paschichthys*: bunny ears, painted eggs |
+| June solstice | *Aestivichthys*: sun hat, big sun, gulls |
+| Jul 4 | *Libertichthys*: striped top hat, fireworks, stars |
+| September equinox | *Autumnichthys*: sun and moon in balance, acorns, leaves |
+| Oct 31 | *Lemurichthys*: witch's hat, bats |
+| 4th Thursday of Nov | *Gratichthys*: pilgrim hat, falling leaves |
+| December solstice | *Brumichthys*: knit beanie, crescent moon, stars |
+| Dec 24 | *Vigilichthys*: Santa hat, stars |
+| Dec 25 | *Natalichthys*: Santa hat, snowflakes |
+| Dec 31 | *Sylvestrichthys*: party hat, confetti |
+
+Add your own days (birthdays, anniversaries) to `PERSONAL` in
+`render/holidays.mjs`, e.g. `{ date: '06-15', theme: 'birthday' }` for a
+party hat and balloons. Preview any theme with
+`node render/render.mjs --holiday halloween --out /tmp/x`. Samples of
+every theme: `previews/holidays.png`.
+
+Dates are the UTC date the workflow renders, which is the frame's local
+date at its 06:00 wake. Solstices and equinoxes are computed for each year
+(Meeus' algorithm, good to about a minute) and land on the date they fall
+in `LOCAL_TIME_ZONE` (`America/New_York`, matching the firmware's
+`TZ_INFO`); change it in `holidays.mjs` if the frame moves. The fish under the hat is the one its themed name
+draws, so a manual run with `--name "Natalichthys anonius"` gives the
+same fish, but without the hat unless it is Christmas.
 
 ### Workflow
 
-- **Schedule:** `cron: '0 8 * * *'`, which is 03:00 EST / 04:00 EDT. It draws
-  that UTC date's fish.
+- **Schedule:** `cron: '17 2 * * *'`, which is 21:17 EST / 22:17 EDT the
+  evening before. It draws that UTC date's fish, which is the frame's local
+  date by its 06:00 wake.
 - **Run workflow** (manual): optionally type a fish name; leave it blank for
   a new random fish. A manual run replaces that day's `latest.bin` and
   archive entry.
@@ -92,9 +140,10 @@ node render/render.mjs
 
 Notes:
 
-- GitHub can start scheduled runs late, especially on the hour. 08:00 UTC
-  leaves two to three hours before a 06:00 Eastern wake. If the fish still
-  isn't there, the frame retries (see Part 2).
+- GitHub can start scheduled runs late, especially on the hour. Here they
+  have run 5–7 hours late, which is why the cron is at 02:17 UTC: that
+  still lands before a 06:00 Eastern wake (10:00–11:00 UTC). If the fish
+  still isn't there, the frame retries (see Part 2).
 - raw.githubusercontent.com caches files for up to 5 minutes
   (`Cache-Control: max-age=300`).
 - In public repos, GitHub disables scheduled workflows after 60 days
@@ -118,12 +167,32 @@ from the first.
   one-line tail that can set the PRNG seed, and calls it once per fish, so
   every fish starts from clean state.
 - The seed is a SHA-256 hash of the date, or a random 31-bit value.
-- A name always draws the same fish, identical to
-  `node fishdraw.js --seed "<name>" --format json`.
+- A name always draws the same fish. With `--style classic` it is identical
+  to `node fishdraw.js --seed "<name>" --format json`.
+
+fishdraw's own `generate_params()` picks every feature independently, so a
+fish can get a tuna's tail, a catfish's whiskers, a giant eye and a sail
+fin at once. By default (`--style natural`), `species.mjs` first picks one
+of eight body plans, loosely modelled on perch, trout, tuna, carp,
+catfish, grouper, sunfish and cod, and then only draws from the fins,
+tails, scales, markings and proportions that plan allows. It uses
+fishdraw's own PRNG, seeded from the name, so names stay reproducible.
+The plan is printed with the name when `render.mjs` runs. Samples:
+`previews/natural-body-plans.png`.
+
+The outline is found from the drawing itself in `raster.mjs`: the line art
+is closed up and flood-filled from the panel edge to get the silhouette,
+and a band just inside its edge is inked. Lines inside the fish stay thin,
+the way a field-guide plate is drawn.
 
 The fish name is lettered under the drawing, in fishdraw's own Hershey
 font. The default 2 px pen reads well from across a room. 1 px keeps more
-of the fine scale and stipple texture, but looks faint.
+of the fine scale and stipple texture, but looks fainter.
+
+Only the renderer changed for body plans and outlines. The frame still
+downloads the same 48,000-byte bitmap, so the firmware needs no update.
+Fish drawn before the change keep their archived SVGs; the same name now
+draws a different (natural-style) fish unless `--style classic` is used.
 
 ## Part 2: Firmware (`firmware/catch_of_the_day/`)
 
@@ -172,13 +241,30 @@ panel CS sit on the UART0 pins, debug output must go over USB CDC.
 
 ### Flashing
 
-1. Open `firmware/catch_of_the_day/catch_of_the_day.ino`.
-2. Connect the XIAO by USB-C and pick its port.
-3. Click Upload.
+The sketch spends almost all its time in deep sleep, which switches the
+ESP32-S3's USB off, so the board's COM port is usually missing.
 
-If no port shows up, the board is probably in deep sleep, with USB off.
-Hold **BOOT** on the XIAO, tap **RESET**, release BOOT, then upload. Press
-RESET again afterwards to run the sketch.
+**First flash, or if the sketch on the board predates the upload window:**
+
+1. Unplug USB.
+2. Hold **B** (BOOT, the tiny button on the XIAO next to the USB-C
+   connector; a toothpick works well). Plug USB back in, then release B.
+   The COM port now stays.
+3. Pick that port in *Tools > Port* and click Upload.
+4. Press reset afterwards to start the sketch.
+
+**Afterwards, using the upload window:**
+
+1. Click Verify (✓), so the upload doesn't have to wait for a compile.
+2. Hold the wake key (BUTON1 by default) and press the driver board's
+   reset key (K1, wired to the XIAO's RST).
+3. Keep holding the wake key until the XIAO's LED starts blinking, then
+   release it.
+4. While it blinks (60 s), pick the COM port and click Upload. The IDE
+   resets the board into its bootloader by itself and restarts the new
+   sketch when done.
+
+When the window closes, the board carries on with a normal cycle.
 
 Right after flashing (or any reset), the device fetches and shows the
 current `latest.bin`. After that it wakes at 06:00 local time. Set
