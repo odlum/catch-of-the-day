@@ -2,9 +2,10 @@ name: Render fish
 
 on:
   schedule:
-    # 08:00 UTC = 04:00 EDT / 03:00 EST, well ahead of the frame's 06:00 wake.
-    # GitHub may start scheduled runs late, especially on the hour.
-    - cron: '0 8 * * *'
+    # 02:17 UTC = 22:17 EDT / 21:17 EST the evening before. GitHub has been
+    # starting scheduled runs 5-7 hours late, so this leaves room for that
+    # before the frame's 06:00 wake. Off the hour, where delays are worst.
+    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       name:

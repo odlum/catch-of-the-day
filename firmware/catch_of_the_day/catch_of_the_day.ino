@@ -62,11 +62,17 @@ constexpr int ICON_Y = HEIGHT - ICON_MARGIN - ICON_H;
 
 // How long to try the cached AP/channel before falling back to a full scan.
 constexpr uint32_t FAST_CONNECT_TIMEOUT_MS = 5000;
+// Hold the wake button while pressing reset to stay awake this long with
+// USB up, so the IDE can upload without the BOOT button.
+constexpr uint32_t UPLOAD_WINDOW_MS = 60000;
 // The RTC drifts, so a scheduled wake can come a little early or late.
 // Never schedule a wake closer than this, so one morning gets one fish.
 constexpr time_t MIN_SLEEP_TO_SCHEDULED_S = 2 * 3600;
 // Any time after this means the RTC has been set by NTP at some point.
 constexpr time_t VALID_TIME = 1704067200;  // 2024-01-01
+// A Li-ion cell this low has already been cut off by its protection
+// circuit, so a lower reading means no battery (running on USB).
+constexpr uint32_t NO_BATTERY_MV = 2500;
 
 constexpr uint64_t WAKE_BUTTON_MASK = WAKE_BUTTON_PIN >= 0 ? 1ULL << (WAKE_BUTTON_PIN & 63) : 0;
 
@@ -222,8 +228,16 @@ static bool timeValid() {
   return time(nullptr) > VALID_TIME;
 }
 
+// Set by SNTP's callback. (sntp_get_sync_status() reports COMPLETED only
+// once and then resets, so it can't be polled from two places.)
+static volatile bool ntpSynced = false;
+
+static void onNtpSync(struct timeval *) {
+  ntpSynced = true;
+}
+
 static bool waitForNtp(uint32_t startMs) {
-  while (sntp_get_sync_status() != SNTP_SYNC_STATUS_COMPLETED) {
+  while (!ntpSynced) {
     if (millis() - startMs > NTP_TIMEOUT_MS) return false;
     delay(20);
   }
@@ -352,6 +366,28 @@ static FetchResult fetchFish(char *etag, size_t etagSize) {
   deepSleep(target - now);
 }
 
+// --- Upload window -----------------------------------------------------------
+
+// Deep sleep turns USB off, so the IDE can't reach a running sketch for
+// long. If the wake button is held through a reset, stay awake for
+// UPLOAD_WINDOW_MS, blinking the XIAO's LED; the IDE can then reset the
+// board into its bootloader by itself. Not on button wakes: there the
+// button is often still down when we get here.
+static void uploadWindowIfRequested(esp_sleep_wakeup_cause_t cause) {
+  if (WAKE_BUTTON_PIN < 0 || cause != ESP_SLEEP_WAKEUP_UNDEFINED) return;
+  pinMode(WAKE_BUTTON_PIN, INPUT);  // external 10K pull-up
+  if (digitalRead(WAKE_BUTTON_PIN) != LOW) return;
+  LOG("upload window: awake for %lu s\n", UPLOAD_WINDOW_MS / 1000);
+  pinMode(LED_BUILTIN, OUTPUT);
+  bool on = false;
+  for (uint32_t start = millis(); millis() - start < UPLOAD_WINDOW_MS;) {
+    digitalWrite(LED_BUILTIN, on = !on);
+    delay(250);
+  }
+  pinMode(LED_BUILTIN, INPUT);  // LED off either way
+  LOG("upload window closed\n");
+}
+
 // --- Main --------------------------------------------------------------------
 
 void setup() {
@@ -375,11 +411,17 @@ void setup() {
   LOG("\nwake: %s\n", cause == ESP_SLEEP_WAKEUP_TIMER  ? "timer"
                       : cause == ESP_SLEEP_WAKEUP_EXT1 ? "button"
                                                        : "power-on/reset");
+  uploadWindowIfRequested(cause);
 
   const uint32_t mv = readBatteryMv();
-  updateLatch(rtcCritical, mv, BATTERY_CRITICAL_MV);
-  updateLatch(rtcLow, mv, BATTERY_LOW_MV);
-  LOG("battery %lu mV%s%s\n", mv, rtcLow ? " LOW" : "", rtcCritical ? " CRITICAL" : "");
+  if (mv < NO_BATTERY_MV) {
+    rtcLow = rtcCritical = false;
+    LOG("battery %lu mV: no battery, running on USB\n", mv);
+  } else {
+    updateLatch(rtcCritical, mv, BATTERY_CRITICAL_MV);
+    updateLatch(rtcLow, mv, BATTERY_LOW_MV);
+    LOG("battery %lu mV%s%s\n", mv, rtcLow ? " LOW" : "", rtcCritical ? " CRITICAL" : "");
+  }
 
   if (rtcCritical) {
     if (rtcIcon != ICON_CRITICAL) showIconOnly(ICON_CRITICAL);
@@ -391,6 +433,7 @@ void setup() {
   if (connectWifi()) {
     LOG("WiFi up in %lu ms (ch %ld)\n", millis(), long(rtcChannel));
     const uint32_t ntpStart = millis();
+    sntp_set_time_sync_notification_cb(onNtpSync);
     configTzTime(TZ_INFO, NTP_SERVER_1, NTP_SERVER_2);
     // TLS needs a sane clock. If the RTC already has one, let NTP finish
     // in the background while we fetch.
